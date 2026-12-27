@@ -1,0 +1,23 @@
+QMode 1.0 Beta 1
+Windows x64, Rust 1.85 и новее, Visual Studio Build Tools с Windows SDK.
+Сборка из корня проекта
+cargo build --locked --release
+Тесты на Windows
+cargo test --locked
+Для встраивания иконки нужен rc.exe в PATH или windres для GNU. Сборка без компилятора ресурсов использует системную иконку окна. Для трея и окна используется QMode.ico.
+
+В архив уже входит готовый QMode.ico. Для изменения значка отредактируйте
+сетку 16×16 в icon.rs (1 - белый пиксель), затем выполните в PowerShell
+cargo run --locked --manifest-path icon-tools/Cargo.toml
+cargo build --locked --release
+
+Генератор значка использует png только при пересоздании QMode.ico.
+Для обычной сборки генератор не нужен.
+Для сборки нужны файлы Play-Regular.ttf и Play-Bold.ttf из папки fonts.
+Они встраиваются в EXE. При распространении приложите fonts/OFL.txt.
+
+Язык выбирается справа внизу окна настроек. Режим System / Система
+использует язык интерфейса Windows при запуске. Выбор сохраняется отдельно
+в файле .lang в %LOCALAPPDATA% (auto, en или ru).
+
+Смена разрешения по умолчанию - Ctrl + Alt + F11. Старый вариант с F12 заменяется при чтении настроек.

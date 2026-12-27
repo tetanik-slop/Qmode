@@ -1,0 +1,12 @@
+[package]
+name = "qmode-icon"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "make-icon"
+path = "../icon.rs"
+
+[dependencies]
+png = "0.17.16"

@@ -1,0 +1,88 @@
+name: QMode 1.0 Beta 1
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check for an existing release
+        id: existing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name'
+          if ($LASTEXITCODE) { throw 'Cannot check releases' }
+          if ($tags -contains 'v1.0.0-beta.1') { 'found=true' >> $env:GITHUB_OUTPUT }
+      - name: Test and build Windows x64
+        if: steps.existing.outputs.found != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$rc) { throw 'Windows SDK resource compiler missing' }
+          $env:PATH = "$($rc.DirectoryName);$env:PATH"
+          $pkg = (Get-Content -Raw Cargo.toml)
+          if (!$pkg.Contains('version="1.0.0-beta.1"')) { throw 'Wrong version' }
+          cargo test --locked
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+          cargo build --locked --release
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $exe = Get-Item target/release/QMode.exe
+          if ($exe.VersionInfo.OriginalFilename -ne 'QMode.exe' -or $exe.VersionInfo.FileVersion -ne '1.0.0.1') { throw 'Missing version resources' }
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes,60)+4) -ne 0x8664) { throw 'Not x64' }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
+          if (!$icon) { throw 'Missing icon' }
+          $icon.Dispose()
+          $zip = 'QMode-1.0-beta1-windows-x64.zip'
+          Compress-Archive -Path $exe.FullName,LICENSE,LICENSE-MIT.txt,fonts/OFL.txt -DestinationPath $zip
+          Expand-Archive $zip -DestinationPath verify
+          foreach ($file in @($exe.FullName,'LICENSE','LICENSE-MIT.txt','fonts/OFL.txt')) {
+            $copy = Join-Path verify (Split-Path $file -Leaf)
+            if ((Get-FileHash $file).Hash -ne (Get-FileHash $copy).Hash) { throw "Bad archive entry $file" }
+          }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zip" | Set-Content "$zip.sha256" -Encoding ascii
+      - name: Update release notes or publish the verified beta
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @'
+          ## RU - Версия 1.0 Beta 1
+
+          - Добавили профили "Тихий", "Сбалансированный" и "Агрессивный". Переключайте их в трее или клавишами **Ctrl + Alt + Q**.
+          - Для каждого профиля можно задать лимит частоты процессора и настроить турборежим.
+          - Добавили виджет частоты процессора, переключение разрешения и режим без рамок для игр.
+          - В настройках можно выбрать язык, включить автозапуск и настроить работу от батареи.
+          - В правом верхнем углу окна находятся ссылки на GitHub и форму сообщения об ошибке.
+
+          ## EN - Version 1.0 Beta 1
+
+          - Added "Quiet", "Balanced" and "Aggressive" profiles. Switch from the system tray or press **Ctrl + Alt + Q**.
+          - Set a CPU frequency limit and Turbo Boost mode for each profile.
+          - Added a CPU frequency widget, resolution switching and borderless mode for games.
+          - Choose the interface language, enable startup with Windows and customize battery behavior in Settings.
+          - Open GitHub or report a bug using the icons at the top right of Settings.
+
+          **Windows x64** · Portable ZIP · Без цифровой подписи / Unsigned
+          '@
+          $notes | Set-Content notes.md -Encoding utf8
+          if ('${{ steps.existing.outputs.found }}' -eq 'true') {
+            gh release edit v1.0.0-beta.1 --notes-file notes.md
+          } else {
+            gh release create v1.0.0-beta.1 QMode-1.0-beta1-windows-x64.zip QMode-1.0-beta1-windows-x64.zip.sha256 --target $env:GITHUB_SHA --prerelease --title "QMode 1.0 Beta 1" --notes-file notes.md
+          }
